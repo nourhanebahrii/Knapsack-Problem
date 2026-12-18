@@ -1,0 +1,751 @@
+% Compile twice with pdfLaTeX. No external files required.
+\documentclass[a4paper,11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=2cm,top=2.3cm,bottom=2.3cm]{geometry}
+\usepackage{array,booktabs,pgfplots}
+\pgfplotsset{compat=1.18}
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.17}
+\setlength{\parskip}{4pt}
+\setlength{\parindent}{1em}
+\setcounter{tocdepth}{1}
+\setlength{\emergencystretch}{2em}
+\raggedbottom
+\newcommand{\note}[1]{\par\noindent{\small #1\par}}
+\newcommand{\algorithmblock}[1]{\par\noindent\begin{minipage}{\linewidth}\small\ttfamily\raggedright #1\end{minipage}\par}
+\definecolor{curveBlue}{HTML}{1565C0}
+\definecolor{curveGreen}{HTML}{00836B}
+\definecolor{curveOrange}{HTML}{D44D07}
+\definecolor{curvePurple}{HTML}{8138B4}
+\definecolor{curvePink}{HTML}{C01C67}
+\begin{document}
+\begin{titlepage}
+\centering
+{\large Universit\'e des Sciences et de la Technologie Houari Boumediene\par}
+Faculty of Computer Science\\
+Software Engineering -- ING 3\\
+Group 2
+\vfill
+{\large Advanced Algorithms and Complexity\par}
+\vspace{7mm}
+{\LARGE\bfseries The Knapsack Problem\par}
+\vspace{3mm}
+{\large Implementation and Experimental Performance Analysis\par}
+\vfill
+\begin{tabular}{ll}
+\textbf{Student} & \textbf{Contribution} \\
+\midrule
+Bahri Nourhane & Recursive and iterative DFS \\
+Mahfi Marwa & BFS, CSV reader and shared structures \\
+Bousoufa Biya Amina & Dynamic programming \\
+Amara Meriem & Fractional knapsack and greedy strategies \\
+\end{tabular}
+\vfill
+Academic year 2026--2027\\
+17 December 2026
+\end{titlepage}
+\tableofcontents
+\section*{Abstract}
+We studied two versions of the knapsack problem. For the 0/1 problem, both depth-first implementations completed 2,649 of the 15,000 instances, while breadth-first search completed 3,206 under different resource limits. The three methods gave the same profit on all commonly completed instances. A separate comparison of the five exact algorithms on 52 instances showed how strongly the cost of dynamic programming depends on capacity. For fractional knapsack, sorting by profit per unit of weight gave the optimal profit. Sorting by total profit or by weight alone achieved average relative qualities of 92.23\% and 91.50\%, respectively.
+% 01 / INTRODUCTION - Problem definition and experiments
+\clearpage
+\section{Problem definition and experiments}\label{pg01}
+Consider a bag with five units of capacity. An item worth 50 weighs four units, while two smaller items worth 30 and 40 weigh two and three units. Choosing the most valuable item first gives 50. Choosing the two smaller items gives 70. This simple example explains why the order in which we consider items matters when we cannot divide them.
+
+In general, a knapsack has capacity $W$. Each of the n items has a positive weight $w_i$ and a profit $p_i$. We compare eight algorithms to answer two questions. How does the cost of finding an exact solution grow? What changes when an item can be divided?
+
+\subsection{Two variants of the same objective}
+\[\max\sum_{i=1}^{n}p_i x_i \qquad \mbox{subject to}\qquad \sum_{i=1}^{n}w_i x_i\le W.\]
+\centerline{0/1: $x_i\in\{0,1\}$ \qquad Fractional: $0\le x_i\le 1$.}
+Each $x_i$ specifies how much of item i enters the bag. A solution records the profit, total weight and original item IDs. The fractional version also records each share. A fractional optimum bounds the 0/1 optimum from above because it allows every binary choice.
+
+\subsection{An example with three items}
+Let $A=(2,30)$, $B=(3,40)$ and $C=(4,50)$, where each pair gives the weight followed by the profit. For $W=5$, the eight possible subsets are as follows.
+\begin{center}
+\begin{tabular}{lrrl}
+\toprule
+Subset & Weight & Profit & Feasibility \\
+\midrule
+Empty &0&0&Feasible\\
+A &2&30&Feasible\\
+B &3&40&Feasible\\
+C &4&50&Feasible\\
+A and B &5&70&Optimal for 0/1\\
+A and C &6&80&Over capacity\\
+B and C &7&90&Over capacity\\
+A, B and C &9&120&Over capacity\\
+\bottomrule
+\end{tabular}
+\end{center}
+The profit per unit of weight is 15 for A, about 13.33 for B and 12.5 for C. Here the ratio rule also selects A and B, so allowing fractions does not change the result. Later we examine a benchmark instance where the two optima differ.
+
+\subsection{Objectives}
+We use exhaustive search as a reference on small instances. We then examine how dynamic programming changes the cost of an exact solution and whether the choice of a greedy ordering affects both running time and profit.
+
+\clearpage
+\subsection{Shared dataset and C++ input}
+The benchmark contains 15 sizes from 10 to 10,000 items, with 1,000 instances per size. Each size covers ten families with 100 replicates each. The two CSV files per size describe 15,000 problems and 20,835,000 item records in total.
+
+\par\noindent\begingroup\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{\dimexpr 5cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 12cm-2\tabcolsep\relax}}
+\toprule
+\bfseries File & \bfseries Fields and purpose \\
+\midrule
+instances\_nXXXX.csv & instance\_id, family, n, replicate, capacity define each problem. \\
+items\_nXXXX.csv & instance\_id, item\_index, weight, profit describe its items. \\
+Structures.h & Item holds the ID, weight and profit. Knapsack holds the instance metadata and its vector of items. \\
+csvReader.cpp & loadDataset maps each instance ID to a vector position and checks counts, unknown IDs and repeated item indices. \\
+\bottomrule\end{tabular}\par\endgroup
+\note{Table 1. All algorithms use the original item IDs when returning a solution.}
+\subsection{Loading a benchmark instance}
+For example, the first line of the ten-item instance file describes KB000001, with capacity 2,382. Its ten records occur in the item file under the same identifier. The first record has index 1, weight 496 and profit 166. In C++, its position in the vector is zero. The solution must still report item 1.
+
+\begin{verbatim}
+struct Item {
+    int index, weight, profit;
+};
+
+struct Knapsack {
+    std::string id, family;
+    int n, replicate, capacity;
+    std::vector<Item> items;
+};
+\end{verbatim}
+The reader first creates one object per instance. It then looks up the instance identifier for each item and appends that item to the corresponding vector. This avoids scanning all instances for every row. For $I$ instances and $M$ item records, the expected loading time is $O(I+M)$ with average constant-time hash lookups.
+
+\subsection{Experimental protocol}
+The full DFS, BFS and greedy experiments describe coverage on the supplied data. DFS and BFS ran on different machines with different stopping rules. Their completion counts describe what each run achieved. They cannot establish a speed ranking.
+
+A supplementary experiment compares all five 0/1 methods on the same 52 input IDs and machine. It uses the DFS source and separate C++ implementations of the BFS and DP designs. Sections 7 and 8 present those results separately from the original runs.
+
+\subsection{Correctness checks}
+We check capacity, unique IDs and recomputed profit. Different sets can tie. A resource limit leaves a feasible lower bound whenever a valid selection is available. Only completed searches enter the exact-solution averages.
+
+
+% 02 / 0/1 KNAPSACK - Recursive and iterative DFS
+\clearpage
+\section{Recursive and iterative DFS}\label{pg02}
+Both versions take an item before exploring the alternative. The state (i, w, p, c) stores the next zero-based position, current weight, profit and number of selected IDs. Initially the best choice is empty with profit zero. Save copies the first c IDs only on a strict improvement.
+
+\subsection{Recursive search}
+\algorithmblock{%
+Visit(i, w, p, c)\\
+\hspace*{1.72em}if the node budget is exhausted: stop the whole search as incomplete\\
+\hspace*{1.72em}count this feasible node\\
+\hspace*{1.72em}if i = n: save(w, p, path[0:c]) and return\\
+\hspace*{1.72em}if w + weight[i] $\leq$ W:\\
+\hspace*{3.44em}path[c] $\gets$ id[i]\\
+\hspace*{3.44em}Visit(i+1, w+weight[i], p+profit[i], c+1)\\
+\hspace*{1.72em}Visit(i+1, w, p, c)\\
+Start with Visit(0, 0, 0, 0).}
+On return from the take branch, the caller still holds its original c. The skip branch ignores every ID beyond that prefix. This is the backtracking step.
+
+\subsection{Iterative search with a stack}
+\algorithmblock{%
+push (0, 0, 0, 0)\\
+while stack is not empty:\\
+\hspace*{1.72em}if the node budget is exhausted: mark incomplete and break\\
+\hspace*{1.72em}pop (i, w, p, c) and count this feasible node\\
+\hspace*{1.72em}if i = n: save(w, p, path[0:c]) and continue\\
+\hspace*{1.72em}push (i+1, w, p, c)\\
+\hspace*{1.72em}if w + weight[i] $\leq$ W:\\
+\hspace*{3.44em}path[c] $\gets$ id[i]\\
+\hspace*{3.44em}push (i+1, w+weight[i], p+profit[i], c+1)}
+The vector acts as a last-in, first-out stack. Pushing skip first places take on top. Pending siblings need only the unchanged prefix, so a single path buffer suffices.
+
+\subsection{Tracing the stack}
+For the three-item example, the algorithm first pushes the state that skips A and then the one that takes A. After taking A and B, the weight is already five. The algorithm skips C and records a profit of 70. It then returns to the pending state containing A alone. That state has $c=1$, so the old ID of B is ignored even though it is still in the array.
+
+\subsection{Correctness and complexity}
+Each subset has one sequence of take and skip decisions. Adding positive weights cannot repair an overweight choice. Removing that branch preserves every feasible subset, so a complete traversal finds an optimum.
+
+If all items fit together, there are $2^n$ leaves and $2^{n+1}-1$ nodes. Node processing takes $\Theta(2^n)$ time. Copying IDs on u improvements adds O(nu), giving a conservative $O(n2^n)$ bound with copies. Both versions use O(n) space for the path, best IDs and active calls or pending states.
+
+
+% 03 / 0/1 KNAPSACK - Breadth-first search
+\clearpage
+\section{Breadth-first search}\label{pg03}
+Breadth-first search (BFS) visits the decision tree one level at a time. Each level fixes one more decision. A first-in, first-out queue ensures that all states with i decisions are processed before any state with i + 1 decisions.
+
+\subsection{Queue and path representation}
+A state stores the next position, weight, profit and a link to the selected items. A take branch adds a link containing the item ID and its predecessor. A skip branch reuses the parent link. Following the links backwards reconstructs the winning set without copying a full list into every state.
+
+\algorithmblock{%
+best $\gets$ empty selection with profit 0\\
+enqueue (0, 0, 0, null)\\
+while queue is not empty:\\
+\hspace*{1.72em}if a resource limit is reached: return best, LIMIT\_REACHED\\
+\hspace*{1.72em}(i, w, p, link) $\gets$ dequeue()\\
+\hspace*{1.72em}if i = n:\\
+\hspace*{3.44em}if p $>$ best.profit: best $\gets$ (w, p, link)\\
+\hspace*{3.44em}continue\\
+\hspace*{1.72em}if w + weight[i] $\leq$ W:\\
+\hspace*{3.44em}next $\gets$ link\_to(id[i], link)\\
+\hspace*{3.44em}enqueue (i+1, w+weight[i], p+profit[i], next)\\
+\hspace*{1.72em}enqueue (i+1, w, p, link)\\
+return reconstruct(best), PROCESSED}
+\subsection{Time and space complexity}
+Both strategies evaluate the same feasible subsets when they finish. BFS may store up to $2^n$ states on the last level, whereas a depth-first traversal retains at most n + 1 active levels. With constant-size links, BFS requires $O(2^n)$ time and $O(2^n)$ worst-case storage. Reconstructing the final path costs O(n).
+
+\par\noindent\begingroup\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{\dimexpr 5.1cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 11.9cm-2\tabcolsep\relax}}
+\toprule
+\bfseries Component & \bfseries Responsibility \\
+\midrule
+BFS.h and BFS.cpp & Manage the std::queue, generate feasible children and recover IDs. \\
+main.cpp and graphe.cpp & Drive the runs and prepare the graphical comparison. \\
+BFS\_results.csv & Record problem size, profit, selected items, elapsed milliseconds and status. \\
+\bottomrule\end{tabular}\par\endgroup
+\note{Table 2. Files used for BFS. The exact node and queue limits were not recorded in the results available for comparison.}
+\subsection{Queue order on the three-item example}
+After processing the root, the queue contains the state with A followed by the empty choice. Processing the first state appends the choices AB and A. The empty choice is still at the front. After the next removal, the queue contains AB, A, B and the empty set. All four states have decided on A and B, but none has yet considered C.
+
+\subsection{Stopping conditions}
+PROCESSED means the queue emptied. LIMIT\_REACHED means unexplored choices remain. A partial answer cannot certify optimality even if its profit happens to match another solver.
+
+
+% 04 / FULL BENCHMARK - Completion rates for exhaustive search
+\clearpage
+\section{Completion rates for exhaustive search}\label{pg04}
+Each row covers 1,000 instances. The two DFS implementations stopped at exactly the same point on every input. BFS completed 3,206 instances, and both DFS methods completed 2,649 each. The BFS comparison reports identical optimal profits on all 2,649 shared completions.
+
+\par\noindent\begingroup\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{\dimexpr 2.2cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 2.8cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 3.1cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 2.9cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 3.2cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 2.8cm-2\tabcolsep\relax}}
+\toprule
+\bfseries Items & \bfseries DFS solved & \bfseries DFS capped & \bfseries BFS solved & \bfseries BFS limited & \bfseries BFS rate \\
+\midrule
+10 & 1000 & 0 & 1000 & 0 & 100 \% \\
+20 & 1000 & 0 & 1000 & 0 & 100 \% \\
+30 & 149 & 851 & 200 & 800 & 20 \% \\
+50 & 100 & 900 & 106 & 894 & 10.6 \% \\
+75 & 100 & 900 & 100 & 900 & 10 \% \\
+100 & 100 & 900 & 100 & 900 & 10 \% \\
+150 & 100 & 900 & 100 & 900 & 10 \% \\
+250 & 100 & 900 & 100 & 900 & 10 \% \\
+400 & 0 & 1000 & 100 & 900 & 10 \% \\
+650 & 0 & 1000 & 100 & 900 & 10 \% \\
+1,000 & 0 & 1000 & 100 & 900 & 10 \% \\
+1,600 & 0 & 1000 & 100 & 900 & 10 \% \\
+2,500 & 0 & 1000 & 100 & 900 & 10 \% \\
+4,000 & 0 & 1000 & 0 & 1000 & 0 \% \\
+10,000 & 0 & 1000 & 0 & 1000 & 0 \% \\
+\bottomrule\end{tabular}\par\endgroup
+\note{Table 3. DFS figures apply to each version separately. A capped row counts as incomplete.}
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[
+width=0.94\linewidth,height=6.2cm,
+axis lines=left, tick label style={font=\scriptsize},
+xlabel={Number of items},ylabel={Completed (\%)},
+label style={font=\small},xtick=data,xticklabels={10,20,30,50,75,100,150,250,400,650,1000,1600,2500,4000,10000},
+legend style={font=\scriptsize,at={(0.5,1.04)},anchor=south,draw=none},
+legend columns=-1,ymin=0,enlarge x limits=0.04]
+\addplot[curveBlue,line width=1.1pt,mark size=2pt,solid,mark=*] coordinates { (0,100.000000) (1,100.000000) (2,14.900000) (3,10.000000) (4,10.000000) (5,10.000000) (6,10.000000) (7,10.000000) (8,0.000000) (9,0.000000) (10,0.000000) (11,0.000000) (12,0.000000) (13,0.000000) (14,0.000000) };
+\addlegendentry{DFS}
+\addplot[curveOrange,line width=1.1pt,mark size=2pt,dashed,mark=square] coordinates { (0,100.000000) (1,100.000000) (2,20.000000) (3,10.600000) (4,10.000000) (5,10.000000) (6,10.000000) (7,10.000000) (8,10.000000) (9,10.000000) (10,10.000000) (11,10.000000) (12,10.000000) (13,0.000000) (14,0.000000) };
+\addlegendentry{BFS}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+\note{Figure 1. Completion rates share the same denominator. The two curves overlap at several sizes.}
+\subsection{What the limits tell us}
+All three searches solved every 10- and 20-item case. At 30 items, DFS finished 14.9\% and BFS 20\%. The largest completed sizes were 250 for DFS and 2,500 for BFS. Different resource limits prevent interpreting that gap as a general advantage for BFS.
+
+At 4,000 and 10,000 items, neither traversal completed a case. For this benchmark, exhaustive search ceased to provide reliable full coverage above 20 items.
+
+
+% 05 / FULL BENCHMARK - DFS timing and memory
+\clearpage
+\section{DFS timing and memory}\label{pg05}
+Both DFS solvers ran three times per instance on Linux x86-64, AMD EPYC 9V74, GCC 14.2, C++17 with -O2 and sibling-call optimization disabled. The starting solver alternated. A steady clock included solver allocations and excluded input, validation and output.
+
+Runs at 10 and 20 items had no node cap. From 30 items each call could visit 65,536 feasible nodes, including the root. The two versions agreed on IDs, profit, visited nodes and rejected branches. An independent DP check confirmed all 2,649 optima. Both versions also passed 500 small enumeration tests.
+
+\par\noindent\begingroup\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{\dimexpr 2.1cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 2.3cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 4.1cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 4cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 4.5cm-2\tabcolsep\relax}}
+\toprule
+\bfseries Items & \bfseries Solved & \bfseries Recursive $\mu$s & \bfseries Iterative $\mu$s & \bfseries Mean nodes \\
+\midrule
+10 & 1000 & 3.10 & 3.11 & 1,086 \\
+20 & 1000 & 2,687.75 & 2,591.20 & 1,069,538 \\
+30 & 149 & 21.82 & 28.47 & 9,729 \\
+50 & 100 & 2.28 & 3.97 & 1,374 \\
+75 & 100 & 4.72 & 9.53 & 2,999 \\
+100 & 100 & 9.05 & 16.80 & 5,249 \\
+150 & 100 & 20.05 & 39.58 & 11,624 \\
+250 & 100 & 60.72 & 105.60 & 31,874 \\
+\bottomrule\end{tabular}\par\endgroup
+\note{Table 4. Means cover completed pairs only. Across all 90,000 calls, including capped runs, solver time totalled about 13.04 s for recursion and 15.59 s for iteration.}
+\subsection{Effect of the sample on the mean}
+At 30 items, only 100 greedy\_trap and 49 small\_capacity cases finished. From 50 to 250, only greedy\_trap cases finished. On KB007701, items 2 and 3 fill capacity 686. DFS rejected 31,371 overweight branches and visited just 31,874 nodes despite the 250 items.
+
+At 20 items, iteration averaged 2.59 ms versus 2.69 ms for recursion, yet recursion won 506 of 1,000 comparisons. Call overhead and explicit stack operations affect constants differently.
+
+\subsection{A check on the number of visited nodes}
+For KB000001, DFS visited 778 nodes and rejected 281 overweight choices. There are $2^{10}=1,024$ candidate subsets before any capacity check. These counts refer to different objects. A node may represent only part of a decision sequence, and a rejected choice can eliminate many subsets at once.
+
+\clearpage
+\subsection{Measuring the memory used by DFS}
+The recursive procedure uses the call stack. The iterative procedure reserves a vector of states before starting. Comparing only the two vectors would omit the main storage cost of recursion.
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[
+width=0.94\linewidth,height=6.2cm,
+axis lines=left, tick label style={font=\scriptsize},
+xlabel={Number of items},ylabel={Additional KiB},
+label style={font=\small},xtick=data,xticklabels={10,20,30,50,75,100,150,250,400,650,1000,1600,2500,4000,10000},
+legend style={font=\scriptsize,at={(0.5,1.04)},anchor=south,draw=none},
+legend columns=-1,ymin=0,enlarge x limits=0.04]
+\addplot[curveBlue,line width=1.1pt,mark size=2pt,solid,mark=*] coordinates { (0,0.078125) (1,0.156250) (2,0.234375) (3,0.921875) (4,1.992188) (5,3.781250) (6,5.859375) (7,10.031250) (8,16.515625) (9,27.000000) (10,45.593750) (11,80.578125) (12,124.250000) (13,188.734375) (14,423.359375) };
+\addlegendentry{Recursive}
+\addplot[curveGreen,line width=1.1pt,mark size=2pt,dashed,mark=square] coordinates { (0,0.335938) (1,0.648438) (2,0.960938) (3,1.585938) (4,2.367188) (5,3.148438) (6,4.710938) (7,7.835938) (8,12.523438) (9,20.335938) (10,31.273438) (11,50.023438) (12,78.148438) (13,125.023438) (14,312.523438) };
+\addlegendentry{Iterative}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+\note{Figure 2. Separate Linux probe on the first case of each size. At 10,000 items, the capped runs used approximately 423 KiB recursively and 313 KiB iteratively.}
+The probe subtracted the empty-worker baseline from the touched depth of a prefilled 8 MiB thread stack and added reserved vector payloads. It excludes input and allocator overhead. The baseline can hide shallow calls, so small differences are uncertain.
+
+
+\begin{center}
+\begin{tabular}{rrr}
+\toprule
+Items & Recursive (KiB) & Iterative (KiB) \\
+\midrule
+100 & 3.78 & 3.15 \\
+400 & 16.52 & 12.52 \\
+1,000 & 45.59 & 31.27 \\
+2,500 & 124.25 & 78.15 \\
+4,000 & 188.73 & 125.02 \\
+10,000 & 423.36 & 312.52 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\note{Selected values from the memory probe, rounded to two decimals. One KiB equals 1,024 bytes.}
+
+For 10,000 items, the iterative implementation stores two arrays of 10,000 integer IDs. At four bytes per ID, they occupy 80,000 bytes. The reserved stack has 10,001 states of 24 bytes each in this build. The combined size is $80,000+240,024=320,024$ bytes. This explains the approximately linear trend in the figure.
+
+The recursive implementation uses the same ID arrays. Its stack consumption depends on the compiler and the number of active calls. Both algorithms can reach the last decision before exhausting the node budget. A deep path is therefore possible even when the full search cannot finish.
+
+% 06 / 0/1 KNAPSACK - Dynamic programming
+\clearpage
+\section{Dynamic programming}\label{pg06}
+Different decision paths can reach the same subproblem. Define F(i, w) as the greatest profit attainable using the first i items at integer capacity w. Both algorithms sort items by original ID and use the same recurrence. The answer is F(n, W).
+
+\subsection{State, base cases and recurrence}
+\[ F(0,w)=F(i,0)=0,\qquad
+ F(i,w)=\left\{\begin{array}{ll}
+ F(i-1,w)& w_i>w,\\
+ \max\{F(i-1,w),\ p_i+F(i-1,w-w_i)\}& w_i\le w.
+ \end{array}\right.\]
+Every optimal subset either omits item i or includes it once. In the second case the remaining items must solve the smaller problem optimally, or replacing them would improve the solution.
+
+\subsection{Top-down memoization}
+\algorithmblock{%
+Memo(i, w)\\
+\hspace*{1.72em}if i = 0 or w = 0: return 0\\
+\hspace*{1.72em}if seen[i,w]: return D[i,w]\\
+\hspace*{1.72em}v $\gets$ Memo(i$-$1, w)\\
+\hspace*{1.72em}if weight[i] $\leq$ w:\\
+\hspace*{3.44em}v $\gets$ max(v, profit[i] + Memo(i$-$1, w$-$weight[i]))\\
+\hspace*{1.72em}D[i,w] $\gets$ v\\
+\hspace*{1.72em}seen[i,w] $\gets$ true\\
+\hspace*{1.72em}return v\\
+Initialize D to zero and seen to false. Call Memo(n, W).}
+\subsection{Bottom-up tabulation}
+\algorithmblock{%
+Initialize D[0..n, 0..W] to zero\\
+for i from 1 to n:\\
+\hspace*{1.72em}for w from 1 to W:\\
+\hspace*{3.44em}D[i,w] $\gets$ D[i$-$1,w]\\
+\hspace*{3.44em}if weight[i] $\leq$ w:\\
+\hspace*{5.16em}D[i,w] $\gets$ max(D[i,w], profit[i] + D[i$-$1,w$-$weight[i]])\\
+return D[n,W] and the reconstructed IDs}
+\subsection{Recovering the selected items}
+\algorithmblock{%
+w $\gets$ W, selected $\gets$ empty list\\
+for i from n down to 1:\\
+\hspace*{1.72em}if F(i,w) $>$ F(i$-$1,w):\\
+\hspace*{3.44em}append id[i] to selected\\
+\hspace*{3.44em}w $\gets$ w $-$ weight[i]\\
+return reverse(selected)}
+Use cached values or table entries for F. On a tie, skipping the item preserves the optimum. Reconstruction takes O(n) time after the needed states have been computed.
+
+
+\clearpage
+\subsection{A worked example of the DP table}
+For the same items A, B and C, the first row represents the empty set. Each following row introduces one additional item. The columns represent capacities from 0 to 5.
+
+\begin{center}
+\begin{tabular}{lrrrrrr}
+\toprule
+Items available & 0 & 1 & 2 & 3 & 4 & 5\\
+\midrule
+None & 0 & 0 & 0 & 0 & 0 & 0\\
+A & 0 & 0 & 30 & 30 & 30 & 30\\
+A, B & 0 & 0 & 30 & 40 & 40 & 70\\
+A, B, C & 0 & 0 & 30 & 40 & 50 & 70\\
+\bottomrule
+\end{tabular}
+\end{center}
+At capacity five, adding B to the possibilities in the first row of items gives
+\[
+F(2,5)=\max\{F(1,5),40+F(1,2)\}=\max\{30,70\}=70.
+\]
+When C becomes available, its weight leaves only one unit free. This gives
+\[
+F(3,5)=\max\{F(2,5),50+F(2,1)\}=\max\{70,50\}=70.
+\]
+The last entry alone gives the profit. To recover the actual solution we compare it with the entry immediately above. Since $F(3,5)=F(2,5)$, C can be skipped. Next, $F(2,5)>F(1,5)$, so we include B and reduce the remaining capacity to two. Finally, $F(1,2)>F(0,2)$, so A is selected.
+
+\subsection{Why both methods give the same result}
+For zero items, both methods return zero. Suppose that all states for the first $i-1$ items have the correct value. At row $i$, both algorithms compare the same feasible alternatives using only those earlier states. The maximum is therefore the same, independently of the order in which the states were computed.
+
+\subsection{Implementation choices}
+The memoized implementation uses a separate flag to distinguish a state that has never been computed from a state whose optimal profit is zero. In the iterative version, each transition reads the previous row. Reading from the current row instead could allow one item to contribute more than once.
+
+A single row updated in descending capacity order would reduce storage to $O(W)$ for profit alone. We keep the complete table in this implementation to simplify the reconstruction of the selected IDs.
+
+% 07 / SUPPLEMENTARY EXPERIMENT - Memoization versus tabulation
+\clearpage
+\section{Memoization versus tabulation}\label{pg07}
+The DP algorithms were originally developed in Dev-C++. For the timing comparison, a separate C++ implementation of the same recurrence was run alongside the two DFS solvers and a queue-based BFS. All times in this section come from this additional experiment.
+
+\subsection{One machine and 52 common inputs}
+On Linux x86-64, AMD EPYC 9V74, GCC 14.2, C++17, -O2 with sibling-call optimization disabled, each method ran three times per ID in rotating order. A steady clock timed solving and reconstruction, excluding input and verification. Each table cell averages the per-ID means.
+
+At 10 and 20 items the sample includes replicates 1 and 2 from all ten families. At each larger size shown, it includes only those two replicates from greedy\_trap. The sample tests agreement and execution costs on manageable inputs. It does not estimate full-dataset DP coverage.
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[
+width=0.94\linewidth,height=6.2cm,
+axis lines=left, tick label style={font=\scriptsize},
+xlabel={Number of items},ylabel={Mean time ($\mu$s, log scale)},
+label style={font=\small},xtick=data,xticklabels={10,20,30,50,75,100,150,250},
+legend style={font=\scriptsize,at={(0.5,1.04)},anchor=south,draw=none},
+legend columns=-1,ymode=log,enlarge x limits=0.04]
+\addplot[curvePurple,line width=1.1pt,mark size=2pt,solid,mark=*] coordinates { (0,10.799253) (1,327.773002) (2,6.030000) (3,11.104650) (4,22.676650) (5,35.103350) (6,78.652150) (7,174.927000) };
+\addlegendentry{Top-down}
+\addplot[curvePink,line width=1.1pt,mark size=2pt,dashed,mark=square] coordinates { (0,22.075066) (1,77.562944) (2,18.143150) (3,39.418200) (4,43.749300) (5,46.618800) (6,96.403350) (7,111.389000) };
+\addlegendentry{Bottom-up}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+\note{Figure 3. Mean time in microseconds for the two DP designs. The inputs change from ten families to one after n = 20.}
+\subsection{Why the faster method changes}
+Memoization was faster on 36 of 52 IDs. At n = 20 its mean was 327.77 $\mu$s versus 77.56 $\mu$s for tabulation. Recursion and cache checks can outweigh avoided states. At n = 30, the two selected cases instead averaged 6.03 $\mu$s with memoization and 18.14 $\mu$s with tabulation.
+
+\subsection{The cost of capacity}
+Both designs allocate (n + 1)(W + 1) cells. Tabulation fills every row. Memoization evaluates reachable states but still initializes the dense arrays and uses an O(n) call stack. Both have $O(nW)$ table time and storage, plus $O(n\log n)$ input sorting and O(n) reconstruction.
+
+At 20 items, capacity 542 requires 11,403 cells, while capacity 9,542 requires 200,403 cells. Increasing W can exhaust memory even for modest n. The bound is pseudo-polynomial because W may be exponential in the number of bits used to encode it.
+
+
+% 08 / SUPPLEMENTARY EXPERIMENT - Comparison of the five exact algorithms
+\clearpage
+\section{Comparison of the five exact algorithms}\label{pg08}
+The matched run uses the original DFS code, a FIFO queue with predecessor links for BFS and the two dense DP tables. All five methods completed every selected case without a cutoff. Recomputing each selection confirmed its weight, unique IDs and profit. All five optimal profits agreed on each ID.
+
+\par\noindent\begingroup\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{\dimexpr 1.5cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 1.5cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 2.65cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 2.65cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 2.95cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 2.8cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 2.95cm-2\tabcolsep\relax}}
+\toprule
+\bfseries Items & \bfseries Cases & \bfseries DFS rec. & \bfseries DFS iter. & \bfseries BFS & \bfseries Top-down & \bfseries Bottom-up \\
+\midrule
+10 & 20 & 3.79 & 3.03 & 13.74 & 10.80 & 22.08 \\
+20 & 20 & 2,841.04 & 2,611.80 & 17,416.19 & 327.77 & 77.56 \\
+30 & 2 & 1.16 & 1.88 & 5.59 & 6.03 & 18.14 \\
+50 & 2 & 2.41 & 4.20 & 14.29 & 11.10 & 39.42 \\
+75 & 2 & 4.98 & 9.28 & 44.73 & 22.68 & 43.75 \\
+100 & 2 & 8.28 & 16.50 & 52.98 & 35.10 & 46.62 \\
+150 & 2 & 19.39 & 47.61 & 143.95 & 78.65 & 96.40 \\
+250 & 2 & 48.43 & 102.67 & 337.75 & 174.93 & 111.39 \\
+\bottomrule\end{tabular}\par\endgroup
+\note{Table 5. Mean microseconds per solve. Values for 30 through 250 items refer only to two greedy\_trap cases per size.}
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[
+width=0.94\linewidth,height=6.2cm,
+axis lines=left, tick label style={font=\scriptsize},
+xlabel={Number of items},ylabel={Mean time ($\mu$s, log scale)},
+label style={font=\small},xtick=data,xticklabels={10,20,30,50,75,100,150,250},
+legend style={font=\scriptsize,at={(0.5,1.04)},anchor=south,draw=none},
+legend columns=-1,ymode=log,enlarge x limits=0.04]
+\addplot[curveBlue,line width=1.1pt,mark size=2pt,solid,mark=*] coordinates { (0,3.790350) (1,2841.043284) (2,1.163169) (3,2.406835) (4,4.984000) (5,8.275670) (6,19.390150) (7,48.426200) };
+\addlegendentry{Rec. DFS}
+\addplot[curveGreen,line width=1.1pt,mark size=2pt,dashed,mark=square] coordinates { (0,3.034166) (1,2611.798634) (2,1.876330) (3,4.196335) (4,9.283670) (5,16.504350) (6,47.613700) (7,102.669350) };
+\addlegendentry{Iter. DFS}
+\addplot[curveOrange,line width=1.1pt,mark size=2pt,dotted,mark=triangle*] coordinates { (0,13.736717) (1,17416.194333) (2,5.590000) (3,14.287800) (4,44.734350) (5,52.982700) (6,143.948500) (7,337.745000) };
+\addlegendentry{BFS}
+\addplot[curvePurple,line width=1.1pt,mark size=2pt,dashdotted,mark=x] coordinates { (0,10.799253) (1,327.773002) (2,6.030000) (3,11.104650) (4,22.676650) (5,35.103350) (6,78.652150) (7,174.927000) };
+\addlegendentry{Top-down}
+\addplot[curvePink,line width=1.1pt,mark size=2pt,loosely dashed,mark=diamond] coordinates { (0,22.075066) (1,77.562944) (2,18.143150) (3,39.418200) (4,43.749300) (5,46.618800) (6,96.403350) (7,111.389000) };
+\addlegendentry{Bottom-up}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+\note{Figure 4. Matched elapsed times on a logarithmic scale. The first three series compare exhaustive searches. The last two show the cost of reusing subproblems.}
+\subsection{Where the difference comes from}
+On the 20-item sample, tabulation averaged 77.56 $\mu$s, compared with 2,611.80 $\mu$s for iterative DFS and 17,416.19 $\mu$s for BFS. DP reused states that exhaustive search visited along separate paths. On the two 250-item cases, pruning was effective enough for recursive DFS to finish before both DP methods.
+
+\subsection{Frontier size and table storage}
+On KB001901, BFS held up to 1,047,613 queued states. Their payload and allocated predecessor links accounted for about 32 MiB. DFS reached 21 recursive levels or 19 pending states. The DP arrays held 200,403 cells, about 1.53 MiB for 64-bit tabulation values or 1.72 MiB with one extra memoization flag byte per cell.
+
+\note{These figures describe specific data structures. They exclude allocator overhead and cannot be compared directly with process-wide peak memory.}
+
+% 09 / FRACTIONAL KNAPSACK - Three greedy selection rules
+\clearpage
+\section{Three greedy selection rules}\label{pg09}
+Divisibility changes the decision. If the next item does not fit, the algorithm can fill the remaining capacity with a fraction of it. All three strategies use the same selection loop and differ only in how they rank items.
+
+\par\noindent\begingroup\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{\dimexpr 4cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 5.3cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 7.7cm-2\tabcolsep\relax}}
+\toprule
+\bfseries Strategy & \bfseries Sorting rule & \bfseries Consequence \\
+\midrule
+Highest value & Decreasing profit & A high-value item can take up most of the capacity. \\
+Lowest weight & Increasing weight & A very light item may add little profit. \\
+Highest ratio & Decreasing profit / weight & Each unit of capacity earns the highest available return. \\
+\bottomrule\end{tabular}\par\endgroup
+\note{Table 6. Each strategy sorts a copy of the input and records original IDs with their selected fractions.}
+\subsection{Shared pseudocode}
+\algorithmblock{%
+Select(items, W, rule)\\
+\hspace*{1.72em}remaining $\gets$ W, total $\gets$ 0, selected $\gets$ empty list\\
+\hspace*{1.72em}take any positive-profit zero-weight items and add their profit\\
+\hspace*{1.72em}sort the positive-weight items according to rule\\
+\hspace*{1.72em}for each item i in sorted order:\\
+\hspace*{3.44em}if remaining = 0: break\\
+\hspace*{3.44em}if profit[i] $\leq$ 0: continue\\
+\hspace*{3.44em}x $\gets$ min(1, remaining / weight[i]) using real division\\
+\hspace*{3.44em}append (id[i], x) to selected\\
+\hspace*{3.44em}total $\gets$ total + x $\times$ profit[i]\\
+\hspace*{3.44em}remaining $\gets$ remaining $-$ x $\times$ weight[i]\\
+\hspace*{1.72em}return selected, total, W $-$ remaining}
+\subsection{Why the ratio rule is optimal}
+Suppose a solution uses some weight from a lower-ratio item while a higher-ratio item is still available. Exchange $\delta$ units of the former for the same weight of the latter. Total weight stays constant and profit increases by $\delta$ times the difference in ratios. Repeating the exchange yields ratio order. Equal ratios can give different optimal selections.
+
+The proof relies on divisibility. With indivisible items, replacing an equal weight may be impossible. Sorting takes $O(n\log n)$ time, followed by an O(n) scan. A working copy and selected fractions require O(n) storage for each method.
+
+\subsection{One input, two different optima}
+For KB000001, capacity is 2,382. The optimal 0/1 choice takes IDs 1, 3, 5, 8 and 10, weighs 2,351 and earns 3,310. Ratio order takes IDs 5, 8, 3 and 10 completely, then 527/786 of item 4. It fills the bag and earns about 3,502.04. Highest value earns 3,269.21 and lowest weight earns 2,687.64.
+
+
+\clearpage
+\subsection{Checking the solutions for KB000001}
+We can check the reported profits directly using the first benchmark instance. The capacity is 2,382. The last column is rounded for display only.
+
+\begin{center}
+\begin{tabular}{rrrr}
+\toprule
+Item ID & Weight & Profit & Profit per unit of weight\\
+\midrule
+1 & 496 & 166 & 0.335\\
+2 & 949 & 478 & 0.504\\
+3 & 358 & 461 & 1.288\\
+4 & 786 & 534 & 0.679\\
+5 & 236 & 922 & 3.907\\
+6 & 675 & 56 & 0.083\\
+7 & 611 & 207 & 0.339\\
+8 & 384 & 907 & 2.362\\
+9 & 912 & 481 & 0.527\\
+10 & 877 & 854 & 0.974\\
+\bottomrule
+\end{tabular}
+\end{center}
+The 0/1 solution has weight $496+358+236+384+877=2,351$. Its profit is $166+461+922+907+854=3,310$. The remaining 31 units cannot accommodate any other whole item.
+
+\subsection{The last fraction in each ordering}
+The three fractional strategies fill exactly the same capacity. The last item differs because the initial ordering changes the amount of capacity left.
+
+\begin{center}
+\begin{tabular}{lllr}
+\toprule
+Ordering & Whole items & Last fraction & Profit\\
+\midrule
+Value & 5, 8, 10, 4 & $99/912$ of item 9 & 3,269.21\\
+Weight & 5, 3, 8, 1, 7 & $297/675$ of item 6 & 2,687.64\\
+Ratio & 5, 8, 3, 10 & $527/786$ of item 4 & 3,502.04\\
+\bottomrule
+\end{tabular}
+\end{center}
+For the ratio ordering, the first four items weigh $236+384+358+877=1,855$. Their combined profit is 3,144. Taking the remaining 527 units from item 4 gives
+\[
+3,144+534\left(\frac{527}{786}\right)\simeq 3,502.04.
+\]
+In this instance both alternative greedy orderings earn less than the best 0/1 subset. Divisibility expands the feasible set, but only an optimal fractional solution is guaranteed to match or exceed the 0/1 optimum.
+
+% 10 / FULL BENCHMARK - Greedy timing and solution quality
+\clearpage
+\section{Greedy timing and solution quality}\label{pg10}
+The C++17 runs used Linux x86-64, g++ with -O2 and std::chrono::steady\_clock. Each strategy ran three times per instance. The table combines times and profits for 1,000 instances at each size. V, W and R denote highest value, lowest weight and highest ratio.
+
+\par\noindent\begingroup\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{\dimexpr 1.8cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 1.85cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 1.85cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 1.9cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 3.2cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 3.2cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 3.2cm-2\tabcolsep\relax}}
+\toprule
+\bfseries Items & \bfseries V $\cdot$ $\mu$s & \bfseries W $\cdot$ $\mu$s & \bfseries R $\cdot$ $\mu$s & \bfseries V $\cdot$ profit & \bfseries W $\cdot$ profit & \bfseries R $\cdot$ profit \\
+\midrule
+10 & 0.36 & 0.26 & 0.31 & 2,649.3 & 2,576.4 & 2,821.5 \\
+20 & 0.96 & 0.94 & 1.30 & 5,274.5 & 5,106.6 & 5,611.7 \\
+30 & 0.74 & 0.90 & 0.96 & 7,750.6 & 7,486.2 & 8,261.4 \\
+50 & 1.54 & 1.81 & 1.62 & 12,974.2 & 12,554.8 & 13,863.0 \\
+75 & 2.90 & 5.02 & 3.45 & 19,553.7 & 18,890.7 & 20,903.7 \\
+100 & 3.45 & 4.32 & 3.54 & 25,540.9 & 24,718.9 & 27,383.8 \\
+150 & 5.18 & 6.16 & 5.69 & 38,862.3 & 37,549.0 & 41,530.8 \\
+250 & 10.79 & 11.72 & 11.82 & 64,619.4 & 62,337.4 & 69,102.5 \\
+400 & 25.15 & 27.45 & 24.61 & 103,325.3 & 99,782.9 & 110,605.4 \\
+650 & 45.34 & 48.48 & 40.09 & 168,257.4 & 162,611.2 & 180,136.3 \\
+1000 & 57.74 & 62.95 & 62.45 & 257,297.3 & 248,416.1 & 275,183.0 \\
+1600 & 96.88 & 107.57 & 104.67 & 416,106.0 & 401,700.7 & 444,918.3 \\
+2500 & 223.74 & 258.31 & 228.64 & 642,149.5 & 620,634.6 & 687,809.0 \\
+4000 & 333.57 & 399.15 & 370.11 & 1,029,302.9 & 994,921.3 & 1,101,822.3 \\
+10000 & 748.65 & 886.79 & 811.00 & 2,567,927.3 & 2,481,389.5 & 2,749,559.4 \\
+\bottomrule\end{tabular}\par\endgroup
+\note{Table 7. Each profit is an arithmetic mean across the instances at that size. Larger instances have larger total profits, so relative quality is assessed separately.}
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[
+width=0.94\linewidth,height=6.2cm,
+axis lines=left, tick label style={font=\scriptsize},
+xlabel={Number of items},ylabel={Mean time ($\mu$s, log scale)},
+label style={font=\small},xtick=data,xticklabels={10,20,30,50,75,100,150,250,400,650,1000,1600,2500,4000,10000},
+legend style={font=\scriptsize,at={(0.5,1.04)},anchor=south,draw=none},
+legend columns=-1,ymode=log,enlarge x limits=0.04]
+\addplot[curveBlue,line width=1.1pt,mark size=2pt,solid,mark=*] coordinates { (0,0.360000) (1,0.960000) (2,0.740000) (3,1.540000) (4,2.900000) (5,3.450000) (6,5.180000) (7,10.790000) (8,25.150000) (9,45.340000) (10,57.740000) (11,96.880000) (12,223.740000) (13,333.570000) (14,748.650000) };
+\addlegendentry{Highest value}
+\addplot[curveOrange,line width=1.1pt,mark size=2pt,dashed,mark=square] coordinates { (0,0.260000) (1,0.940000) (2,0.900000) (3,1.810000) (4,5.020000) (5,4.320000) (6,6.160000) (7,11.720000) (8,27.450000) (9,48.480000) (10,62.950000) (11,107.570000) (12,258.310000) (13,399.150000) (14,886.790000) };
+\addlegendentry{Lowest weight}
+\addplot[curveGreen,line width=1.1pt,mark size=2pt,dotted,mark=triangle*] coordinates { (0,0.310000) (1,1.300000) (2,0.960000) (3,1.620000) (4,3.450000) (5,3.540000) (6,5.690000) (7,11.820000) (8,24.610000) (9,40.090000) (10,62.450000) (11,104.670000) (12,228.640000) (13,370.110000) (14,811.000000) };
+\addlegendentry{Highest ratio}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+\note{Figure 5. At 10,000 items, value order averaged 748.65 $\mu$s, ratio order 811.00 $\mu$s and weight order 886.79 $\mu$s. No rule was fastest at every size.}
+\clearpage
+\subsection{Comparing profits across problem sizes}
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[
+width=0.94\linewidth,height=6.2cm,
+axis lines=left, tick label style={font=\scriptsize},
+xlabel={Number of items},ylabel={Mean profit (log scale)},
+label style={font=\small},xtick=data,xticklabels={10,20,30,50,75,100,150,250,400,650,1000,1600,2500,4000,10000},
+legend style={font=\scriptsize,at={(0.5,1.04)},anchor=south,draw=none},
+legend columns=-1,ymode=log,enlarge x limits=0.04]
+\addplot[curveBlue,line width=1.1pt,mark size=2pt,solid,mark=*] coordinates { (0,2649.300000) (1,5274.500000) (2,7750.600000) (3,12974.200000) (4,19553.700000) (5,25540.900000) (6,38862.300000) (7,64619.400000) (8,103325.300000) (9,168257.400000) (10,257297.300000) (11,416106.000000) (12,642149.500000) (13,1029302.900000) (14,2567927.300000) };
+\addlegendentry{Highest value}
+\addplot[curveOrange,line width=1.1pt,mark size=2pt,dashed,mark=square] coordinates { (0,2576.400000) (1,5106.600000) (2,7486.200000) (3,12554.800000) (4,18890.700000) (5,24718.900000) (6,37549.000000) (7,62337.400000) (8,99782.900000) (9,162611.200000) (10,248416.100000) (11,401700.700000) (12,620634.600000) (13,994921.300000) (14,2481389.500000) };
+\addlegendentry{Lowest weight}
+\addplot[curveGreen,line width=1.1pt,mark size=2pt,dotted,mark=triangle*] coordinates { (0,2821.500000) (1,5611.700000) (2,8261.400000) (3,13863.000000) (4,20903.700000) (5,27383.800000) (6,41530.800000) (7,69102.500000) (8,110605.400000) (9,180136.300000) (10,275183.000000) (11,444918.300000) (12,687809.000000) (13,1101822.300000) (14,2749559.400000) };
+\addlegendentry{Highest ratio}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+\note{Figure 6. Mean profit by size. At 10,000 items ratio order earned 181,632.1 more than value order and 268,169.9 more than weight order on average.}
+
+\subsection{Relative quality}
+For an instance $j$ with positive optimal profit, let $P_{j,s}$ denote the profit of strategy $s$ and $P_{j,R}$ the profit obtained by ratio order. The percentage of the optimum obtained by a strategy is
+\[
+Q_{j,s}=100\frac{P_{j,s}}{P_{j,R}}.
+\]
+For example, the highest-value strategy obtains about $93.35\%$ on KB000001. This quantity measures how much profit the strategy retains on one input.
+
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+Strategy & Mean quality & Gap (percentage points)\\
+\midrule
+Highest value & 92.23\% & 7.77\\
+Lowest weight & 91.50\% & 8.50\\
+Highest ratio & 100.00\% & 0.00\\
+\bottomrule
+\end{tabular}
+\end{center}
+\subsection{Cost and quality}
+The three rules tied on profit in 3,013 of 15,000 instances. Their reported mean relative qualities were 92.23\% for value, 91.50\% for weight and 100\% for ratio. These averages describe instance-level quality, so dividing the rounded column means need not reproduce them.
+
+Differences in key computation and input order can affect sorting time. The available averages do not establish statistical significance. The ratio rule remains the only one of the three with a general optimality guarantee.
+
+
+% 11 / SYNTHESIS - Conclusions
+\clearpage
+\section{Conclusions}\label{pg11}
+On the first benchmark instance, the five exact algorithms recovered a profit of 3,310. Allowing fractions raised the optimum to 3,502.04. The change in the feasible set matters as much as the choice of algorithm when interpreting these results.
+
+\subsection{Summary of the complexity bounds}
+\par\noindent\begingroup\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{\dimexpr 3.6cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 2.35cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 3.55cm-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 7.5cm-2\tabcolsep\relax}}
+\toprule
+\bfseries Method & \bfseries Time & \bfseries Auxiliary space & \bfseries Use and limitation \\
+\midrule
+DFS, both forms & $O(2^n)$$^{1}$ & O(n) & Exact on completion. A small path can still require exponential work. \\
+BFS & $O(2^n)$ & $O(2^n)$ & Exact on completion. A wide frontier can exhaust memory. \\
+Top-down DP & $O(nW)$$^{2}$ & $O(nW)$ + O(n) & Reuses reachable states and needs a call stack. \\
+Bottom-up DP & $O(nW)$$^{2}$ & $O(nW)$ & Predictable table traversal when capacity is manageable. \\
+Greedy rules & $O(n\log n)$ & O(n) & For divisible items, ratio order gives an optimum. \\
+\bottomrule\end{tabular}\par\endgroup
+\note{Table 8. $^{1}$ Node processing only. Section 2 accounts for copying improved solutions. $^{2}$ Table costs exclude the initial $O(n\log n)$ sort.}
+For 0/1 instances, use exhaustive search to check small cases. For larger cases with moderate integer capacity, DP avoids repeated exploration. When W is very large, check the table size before allocation. For fractional instances, ratio order offered the best solution quality at the same asymptotic sorting cost.
+
+\subsection{Evidence and limits}
+The benchmark runs and the 52-case experiment answer different questions. The first records the fraction of cases completed under each resource limit. The second compares time on a common set of completed instances.
+
+The original BFS and DFS measurements used different machines. The matched experiment resolves that issue for the selected IDs only. Above 20 items it covers one family, so its timings cannot establish which method is fastest over the full benchmark.
+
+
+\subsection{Sources}
+\begin{enumerate}
+\item USTHB, Faculty of Computer Science. \emph{Knapsack Problem: Implementation and Experimental Performance Analysis}. Advanced Algorithms and Complexity, 2026--2027.
+\item Course benchmark, \texttt{knapsack\_dataset\_students}. Instance and item CSV files for the fifteen problem sizes.
+\item Group 2 experimental records. DFS, BFS and fractional results, with the additional comparison recorded in \texttt{matched.csv}.
+\end{enumerate}
+\appendix
+% A / APPENDIX - Additional search comparisons
+\clearpage
+\section{Additional search comparisons}\label{pgA}
+\subsection{Depth-first search on completed instances}
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[
+width=0.94\linewidth,height=6.2cm,
+axis lines=left, tick label style={font=\scriptsize},
+xlabel={Number of items},ylabel={Mean time ($\mu$s, log scale)},
+label style={font=\small},xtick=data,xticklabels={10,20,30,50,75,100,150,250},
+legend style={font=\scriptsize,at={(0.5,1.04)},anchor=south,draw=none},
+legend columns=-1,ymode=log,enlarge x limits=0.04]
+\addplot[curveBlue,line width=1.1pt,mark size=2pt,solid,mark=*] coordinates { (0,3.099000) (1,2687.752700) (2,21.823700) (3,2.277600) (4,4.717300) (5,9.050200) (6,20.051400) (7,60.717600) };
+\addlegendentry{Recursive}
+\addplot[curveGreen,line width=1.1pt,mark size=2pt,dashed,mark=square] coordinates { (0,3.106400) (1,2591.200500) (2,28.474000) (3,3.968000) (4,9.533500) (5,16.801600) (6,39.583500) (7,105.602500) };
+\addlegendentry{Iterative}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+\note{Figure A1. Mean times on all completed DFS pairs. Both versions used the same machine.}
+
+At 20 items the mean covers 1,000 cases. At 50 items the mean covers just 100 cases. The reduction in the number of feasible branches accounts for the lower mean on the selected cases.
+
+\subsection{A common family for all three traversals}
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[
+width=0.94\linewidth,height=6.2cm,
+axis lines=left, tick label style={font=\scriptsize},
+xlabel={Number of items},ylabel={Mean time ($\mu$s, log scale)},
+label style={font=\small},xtick=data,xticklabels={10,20,30,50,75,100,150,250},
+legend style={font=\scriptsize,at={(0.5,1.04)},anchor=south,draw=none},
+legend columns=-1,ymode=log,enlarge x limits=0.04]
+\addplot[curveBlue,line width=1.1pt,mark size=2pt,solid,mark=*] coordinates { (0,0.225166) (1,0.736001) (2,1.163169) (3,2.406835) (4,4.984000) (5,8.275670) (6,19.390150) (7,48.426200) };
+\addlegendentry{Recursive}
+\addplot[curveGreen,line width=1.1pt,mark size=2pt,dashed,mark=square] coordinates { (0,0.290667) (1,1.049667) (2,1.876330) (3,4.196335) (4,9.283670) (5,16.504350) (6,47.613700) (7,102.669350) };
+\addlegendentry{Iterative}
+\addplot[curveOrange,line width=1.1pt,mark size=2pt,dotted,mark=triangle*] coordinates { (0,0.933000) (1,2.841000) (2,5.590000) (3,14.287800) (4,44.734350) (5,52.982700) (6,143.948500) (7,337.745000) };
+\addlegendentry{BFS}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+\note{Figure A2. Mean times on the two greedy\_trap replicates at each size in the supplementary experiment. The three methods ran on the same machine.}
+
+The original cross-machine comparison included 100 greedy\_trap cases per size. For the time comparison above we use the smaller matched set, so that each line represents the same IDs on the same machine. Across all families, the original searches agreed on the 2,649 commonly completed optima.
+
+\end{document}
