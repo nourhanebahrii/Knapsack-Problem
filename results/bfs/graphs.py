@@ -1,15 +1,16 @@
 import pandas as pd
 import matplotlib.pyplot as plt
 
-bfs = pd.read_csv("BFS_results.csv")
-dfs = pd.read_csv("dfs_completed.csv")
+from pathlib import Path
+import sys
 
-bfs = bfs[bfs["status"].eq("PROCESSED") & bfs["family"].eq("greedy_trap")]
-dfs = dfs[dfs["family"].eq("greedy_trap")]
-
-# Les trois courbes utilisent exactement les memes instances.
-data = bfs.merge(dfs, left_on=["n", "instance_id"], right_on=["n", "id"],
-                 validate="one_to_one")
+# Use the matched table distributed with the repository.
+source = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).with_name("BFS_DFS_matched_instances.csv")
+data = pd.read_csv(source)
+family = "family_x" if "family_x" in data else "family"
+data = data.loc[data[family].eq("greedy_trap") & data["status"].eq("PROCESSED")].copy()
+if data.duplicated(["n", "instance_id"]).any():
+    raise ValueError("Duplicate matched instance")
 if data.empty or (data["max_profit"] != data["optimal_profit"]).any():
     raise ValueError("No common instance, or different optimal profits.")
 
