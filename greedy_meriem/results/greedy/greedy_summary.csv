@@ -1,0 +1,4 @@
+strategy,mean_execution_time_ms,mean_total_profit,number_of_instances
+Highest Value First,0.1369059506666667,357439.3683275056,15000
+Lowest Weight First,0.154569452,345053.3128904377,15000
+Highest Value-to-Weight Ratio First,0.18718962133333333,382634.1577715379,15000
