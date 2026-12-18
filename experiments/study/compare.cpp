@@ -71,15 +71,19 @@ Solution dp(const Knapsack& k,bool top){
     s.bufferBytes=d.size()*sizeof(L)+seen.size();
     return s;
 }
-int main(){
+int main(int argc, char** argv){
+    string root = argc > 1 ? argv[1] : "knapsack_dataset_students";
+    int count = 0;
     cout<<"id,n,family,W,method,us,profit,weight,bytes,peak_frames,ids\n";
     for(int n:{10,20,30,50,75,100,150,250}){
         string t=to_string(n);while(t.size()<4)t="0"+t;
-        string b="sample/knapsack_n"+t+"/";
+        string b=root+"/knapsack_n"+t+"/";
         vector<Knapsack> v;
         if(!loadDataset(b+"instances_n"+t+".csv",b+"items_n"+t+".csv",v))return 1;
         for(auto& k:v){
+            if(k.replicate!=1 && k.replicate!=2) continue;
             if(n>20&&k.family!="greedy_trap")continue;
+            ++count;
             Solution s[5]; double us[5]={};
             const char* names[]={"Recursive","Iterative","BFS","Memo","Tab"};
             for(int r=0;r<3;r++)for(int j=0;j<5;j++){
@@ -104,5 +108,9 @@ int main(){
                 cout<<'\n';
             }
         }
+    }
+    if (count != 52) {
+        cerr << "Expected 52 selected instances, got " << count << endl;
+        return 2;
     }
 }

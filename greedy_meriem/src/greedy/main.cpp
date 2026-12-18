@@ -11,7 +11,7 @@
 #include <vector>
 
 using namespace std;
-using Clock = chrono::high_resolution_clock;
+using Clock = chrono::steady_clock;
 
 const string STRATEGIES[] = {
     "Highest Value First",
@@ -32,7 +32,7 @@ string csvQuote(const string& value) {
 int main(int argc, char* argv[]) {
     // Usage: FractionalKnapsack.exe [dataset_root] [number_of_repetitions]
     string datasetRoot = (argc >= 2) ? argv[1] : "knapsack_dataset_students";
-    int repetitions = (argc >= 3) ? atoi(argv[2]) : 5;
+    int repetitions = (argc >= 3) ? atoi(argv[2]) : 3;
     if (repetitions < 1) repetitions = 1;
 
     const int sizes[] = {
@@ -56,6 +56,7 @@ int main(int argc, char* argv[]) {
     cout << "Repetitions per strategy: " << repetitions << endl;
 
     int totalInstances = 0;
+    bool failed = false;
 
     for (int size : sizes) {
         string folder = datasetRoot + "/knapsack_n";
@@ -71,6 +72,7 @@ int main(int argc, char* argv[]) {
         vector<Knapsack> knapsacks;
         if (!loadDataset(instancesFile, itemsFile, knapsacks)) {
             cerr << "Skipping dataset size " << size << endl;
+            failed = true;
             continue;
         }
 
@@ -100,9 +102,9 @@ int main(int argc, char* argv[]) {
                     << knapsack.n << ","
                     << knapsack.capacity << ","
                     << csvQuote(strategy) << ","
-                    << setprecision(10) << averageTime << ","
-                    << setprecision(10) << solution.totalProfit << ","
-                    << setprecision(10) << solution.totalWeight << "\n";
+                    << setprecision(16) << averageTime << ","
+                    << setprecision(16) << solution.totalProfit << ","
+                    << setprecision(16) << solution.totalWeight << "\n";
 
                 for (const SelectedItem& selected : solution.selectedItems) {
                     selections
@@ -113,9 +115,9 @@ int main(int argc, char* argv[]) {
                         << selected.index << ","
                         << selected.weight << ","
                         << selected.profit << ","
-                        << setprecision(10) << selected.fraction << ","
-                        << setprecision(10) << selected.takenWeight << ","
-                        << setprecision(10) << selected.gainedProfit << "\n";
+                        << setprecision(16) << selected.fraction << ","
+                        << setprecision(16) << selected.takenWeight << ","
+                        << setprecision(16) << selected.gainedProfit << "\n";
                 }
             }
             ++totalInstances;
@@ -125,6 +127,10 @@ int main(int argc, char* argv[]) {
     results.close();
     selections.close();
 
+    if (!results || !selections || failed || totalInstances != 15000) {
+        cerr << "Incomplete run: check the input path, row counts and free disk space." << endl;
+        return 2;
+    }
     cout << "\nCompleted instances: " << totalInstances << endl;
     cout << "Generated: greedy_results.csv" << endl;
     cout << "Generated: greedy_selections.csv" << endl;

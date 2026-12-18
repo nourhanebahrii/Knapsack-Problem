@@ -26,6 +26,8 @@ FractionalSolution solveFractionalKnapsack(
             }
             else if (strategy == "Lowest Weight First") {
                 if (a.weight != b.weight) return a.weight < b.weight;
+                // At equal weight, take the more profitable item first.
+                if (a.profit != b.profit) return a.profit > b.profit;
             }
             else {
                 // A zero-weight item with positive profit has infinite ratio.
@@ -63,7 +65,7 @@ FractionalSolution solveFractionalKnapsack(
             continue;
         }
 
-        if (remainingCapacity <= 0.0) break;
+        if (remainingCapacity <= 0.0) continue;
         if (item.weight < 0) continue;
 
         double fraction = min(
@@ -87,7 +89,7 @@ FractionalSolution solveFractionalKnapsack(
 
         solution.totalWeight += takenWeight;
         solution.totalProfit += gainedProfit;
-        remainingCapacity -= takenWeight;
+        remainingCapacity = fraction < 1.0 ? 0.0 : remainingCapacity - item.weight;
     }
 
     return solution;

@@ -21,6 +21,12 @@ def main():
     if data.empty:
         raise ValueError("The results CSV is empty. Check the dataset path.")
 
+    if (len(data) != 45000 or data.duplicated(["instance_id","strategy"]).any()
+            or set(data.strategy) != set(STRATEGY_ORDER)
+            or data.instance_id.nunique() != 15000
+            or len(data.groupby(["n","strategy"])) != 45
+            or not data.groupby(["n","strategy"]).size().eq(1000).all()):
+        raise ValueError("Incomplete export. Run the solver for all 15 sizes first.")
     os.makedirs(OUTPUT_DIR, exist_ok=True)
 
     # Average execution time for each input size and strategy.
