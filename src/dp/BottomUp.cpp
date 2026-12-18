@@ -1,6 +1,7 @@
 #include "BottomUp.h"
 #include <iostream>
 #include <vector>
+#include <stdexcept>
 #include <algorithm>
 
 using namespace std;
@@ -9,6 +10,11 @@ Result solveBottomUp(const Knapsack& k) {
 
     int n = k.n;
     int W = k.capacity;
+    if (n < 0 || W < 0 || k.items.size() != static_cast<size_t>(n))
+        throw invalid_argument("Invalid knapsack dimensions");
+    // Use the same pre-allocation budget as experiments/verify/dp_check.cpp.
+    if ((n + 1LL) * (W + 1LL) > 600000LL)
+        throw length_error("CELL_LIMIT");
 
     // Copy and sort items by their index
     vector<Item> items = k.items;
